@@ -83,6 +83,8 @@ export function TableDice(props: TableDiceProps) {
   const preparation = useRef({ elapsed: 0, stable: 0, progress: 0, captured: false,
     cameraPosition: new Vector3(), cameraRotation: new Quaternion(), from: new Vector3(), to: new Vector3() });
   const placementRay = useMemo(() => new Raycaster(), []);
+  const handRayNdc = useMemo(() => new Vector2(0, -0.42), []);
+  const handDestination = useMemo(() => new Vector3(), []);
   const grip = useRef<RapierRigidBody>(null);
   const { world, rapier } = useRapier();
   const gripJoint = useRef<ReturnType<typeof world.createImpulseJoint> | null>(null);
@@ -191,7 +193,20 @@ export function TableDice(props: TableDiceProps) {
 
   useFrame(({ camera }, delta) => {
     const rigidBody = body.current;
-    if (!rigidBody || state.current !== "preparing") return;
+    if (!rigidBody) return;
+    // Reframe the resting hand die when the camera changes. Never interfere
+    // with a drag, throw, authoritative result, or settling physics.
+    if (state.current === "ready" && props.enabled) {
+      placementRay.setFromCamera(handRayNdc, camera);
+      if (placementRay.ray.intersectPlane(DRAG_PLANE, handDestination)) {
+        handDestination.x = MathUtils.clamp(handDestination.x, -10.8, 10.8);
+        handDestination.z = MathUtils.clamp(handDestination.z, -2.45, 4.15);
+        handPosition.current.lerp(handDestination, props.reducedMotion ? 1 : 1 - Math.exp(-delta * 12));
+        rigidBody.setTranslation(handPosition.current, true);
+      }
+      return;
+    }
+    if (state.current !== "preparing") return;
     if (!props.turnKey) {
       setState("settled");
       return;
@@ -206,8 +221,10 @@ export function TableDice(props: TableDiceProps) {
       prep.cameraPosition.copy(camera.position);
       prep.cameraRotation.copy(camera.quaternion);
       if (!props.reducedMotion && prep.stable < 0.15 && prep.elapsed < 2.5) return;
-      placementRay.setFromCamera(new Vector2(0, -0.42), camera);
+      placementRay.setFromCamera(handRayNdc, camera);
       if (!placementRay.ray.intersectPlane(DRAG_PLANE, prep.to)) prep.to.copy(handPosition.current);
+      prep.to.x = MathUtils.clamp(prep.to.x, -10.8, 10.8);
+      prep.to.z = MathUtils.clamp(prep.to.z, -2.45, 4.15);
       handPosition.current.copy(prep.to);
       prep.from.copy(rigidBody.translation());
       prep.captured = true;

@@ -19,3 +19,98 @@ html.festival-art .ability-panel { background: #fffdf5; }
   html.festival-art .immersive-race { background: linear-gradient(#faf7f0ee, #f1eaddf0), url("/assets/art-pack/festival-background.webp") center top / cover no-repeat; }
   html.festival-art .selection-card { border-radius: 14px; }
 }
+
+
+/* Printed, matte card treatment shared by draft, selection and race roster.
+   Existing racer images and localized rules remain unchanged. */
+.selection-card-wrap .selection-card.physical-card {
+  isolation: isolate;
+  border: 2px solid #4a392b;
+  border-radius: 12px;
+  padding: 5px;
+  background: #e8dfcb;
+  box-shadow: 0 2px 0 #a99b81, 0 4px 0 -1px #6d5c46, 0 7px 12px #45352125;
+  color: #27251f;
+}
+.physical-card .physical-card-name {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 42px;
+  padding: 7px 10px;
+  color: #27251f;
+  background: linear-gradient(175deg, #fff9e9 0%, #f4ead3 100%);
+  border: 1px solid #8e785a65;
+  border-radius: 6px 6px 0 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(.9rem, 1.4vw, 1.16rem);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -.02em;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.selection-card.physical-card .selection-art {
+  height: clamp(125px, 15vw, 190px);
+  min-height: 0;
+  padding: 10px;
+  overflow: hidden;
+  border: 1px solid #8e785a65;
+  border-top: 0;
+  border-bottom: 0;
+  background: radial-gradient(ellipse at 50% 42%, #fff7d9b0, transparent 72%),
+    repeating-linear-gradient(110deg, #fff1 0 1px, #00000005 1px 3px),
+    linear-gradient(135deg, var(--selection-accent), #f4e7c9);
+}
+.selection-card.physical-card .selection-art::before {
+  width: 78%;
+  height: 80%;
+  max-width: 160px;
+  border: 1px solid #fff8;
+  border-radius: 50%;
+  background: #fff5;
+  box-shadow: none;
+  opacity: .7;
+}
+.selection-card.physical-card .selection-art img {
+  width: 94%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 3px #34281630);
+}
+.selection-card.physical-card .selection-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 10px 42px;
+  border: 1px solid #8e785a65;
+  border-radius: 0 0 6px 6px;
+  background: linear-gradient(160deg, #fffdf5, #f6f0df);
+}
+.selection-card.physical-card .selection-skill {
+  color: #443522;
+  font-size: .82rem;
+  font-weight: 800;
+  line-height: 1.25;
+  padding-bottom: 5px;
+  border-bottom: 2px solid var(--selection-accent);
+}
+.selection-card.physical-card .selection-summary { color: #332e26; font-size: .8rem; line-height: 1.45; }
+.selection-card-wrap .physical-card[aria-pressed="true"] {
+  border-color: #94621d;
+  box-shadow: 0 2px 0 #a99b81, 0 0 0 3px #d7a53e, 0 8px 16px #45352135;
+}
+.selection-card-wrap .physical-card[aria-pressed="true"] .selection-check { background: #94621d; border-color: #94621d; }
+.selection-card-wrap .physical-card + .selection-details { color: #65462e; bottom: 9px; left: 9px; font-weight: 700; }
+.race-roster-card .physical-card .selection-copy { padding-bottom: 10px; }
+.camera-controls { z-index: 3; background: #34291fef; border: 1px solid #c9af8e; box-shadow: 0 3px 10px #271c1833; }
+.camera-controls button[aria-pressed="true"] { color: #31281c; background: #f2e4c3; }
+.camera-controls button:disabled { opacity: .65; }
+@media (max-width: 700px) {
+  .selection-card.physical-card .selection-art { height: clamp(102px, 28vw, 148px); }
+  .physical-card .physical-card-name { min-height: 37px; padding: 5px; }
+  .selection-card.physical-card .selection-copy { padding-inline: 8px; }
+  .selection-card.physical-card .selection-summary { font-size: .76rem; }
+}

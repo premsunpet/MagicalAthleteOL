@@ -1,7 +1,7 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { CuboidCollider, Physics, RigidBody, type RapierRigidBody } from "@react-three/rapier";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CanvasTexture, DoubleSide, ExtrudeGeometry, PCFSoftShadowMap, RepeatWrapping, Shape, SRGBColorSpace, TextureLoader, Vector3 } from "three";
+import { CanvasTexture, DoubleSide, ExtrudeGeometry, Group, PCFSoftShadowMap, RepeatWrapping, Shape, SRGBColorSpace, TextureLoader, Vector3 } from "three";
 import { RaceActionIsland } from "../RaceActionIsland";
 import { FinishFireworks } from "./FinishFireworks";
 import type { ActionMoment } from "../../eventPresentation";
@@ -17,6 +17,7 @@ import {
   BOARD_SIZE,
   RACER_PIECE_DIMENSIONS,
   racerPieceScale,
+  trackPose,
 } from "./trackLayout";
 import { createBoardCanvas, drawBoardArtwork, loadBoardAtlas } from "./boardArtwork";
 import { TableDice, type DiceLauncher, type DiceThrowState } from "./TableDice";
@@ -49,34 +50,101 @@ export interface RaceTableSceneProps {
 }
 
 const PLAYER_COLORS = ["#e8422e", "#4386c6", "#efbd25", "#43a45c", "#d45f9d", "#855ab0"];
-const INK = "#1d1e21";
+function createWoodTexture(maxAnisotropy: number, repeatX = 1, repeatY = 1): CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 512;
+  const context = canvas.getContext("2d");
+  if (context) {
+    const base = context.createLinearGradient(0, 0, 0, canvas.height);
+    base.addColorStop(0, "#9a7652");
+    base.addColorStop(0.48, "#7d5a3d");
+    base.addColorStop(1, "#68482f");
+    context.fillStyle = base;
+    context.fillRect(0, 0, canvas.width, canvas.height);
 
-function FollowCameraRig({ players, finishLine, focus, activePlayerId, overview, reducedMotion }: Pick<RaceTableSceneProps, "players" | "finishLine" | "focus" | "activePlayerId"> & {
-  overview: boolean; reducedMotion: boolean;
-}) {
+    // Long, restrained walnut grain: deterministic so the board does not shimmer.
+    for (let i = 0; i < 104; i += 1) {
+      const y = (i * 73) % canvas.height;
+      const phase = i * 1.31;
+      context.beginPath();
+      for (let x = 0; x <= canvas.width; x += 16) {
+        const wave = Math.sin(x * 0.008 + phase) * (1.1 + (i % 5) * 0.35)
+          + Math.sin(x * 0.025 + phase * 0.7) * 0.55;
+        if (x === 0) context.moveTo(x, y + wave);
+        else context.lineTo(x, y + wave);
+      }
+      context.strokeStyle = i % 4 === 0 ? "#d8b58a24" : "#34231825";
+      context.lineWidth = i % 7 === 0 ? 2 : 1;
+      context.stroke();
+    }
+
+    // Board seams and subtle end-grain joints.
+    for (const y of [170, 341]) {
+      context.strokeStyle = "#39271965";
+      context.lineWidth = 3;
+      context.beginPath(); context.moveTo(0, y); context.lineTo(canvas.width, y); context.stroke();
+      context.strokeStyle = "#e0bd9450";
+      context.lineWidth = 1;
+      context.beginPath(); context.moveTo(0, y + 3); context.lineTo(canvas.width, y + 3); context.stroke();
+    }
+    for (const [x, y] of [[318, 86], [746, 260], [465, 430]] as const) {
+      context.save();
+      context.translate(x, y);
+      context.rotate(-0.08);
+      context.strokeStyle = "#38271955";
+      context.lineWidth = 2;
+      context.beginPath(); context.ellipse(0, 0, 23, 7, 0, 0, Math.PI * 2); context.stroke();
+      context.strokeStyle = "#d8b58a35";
+      context.lineWidth = 1;
+      context.beginPath(); context.ellipse(0, 0, 13, 3, 0, 0, Math.PI * 2); context.stroke();
+      context.restore();
+    }
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  texture.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  return texture;
+}
+
+/** Fixed heading, elevated tabletop perspective; only framing moves. */
+function RaceCamera({ players, finishLine, focus, activePlayerId, overview, locked, reducedMotion }:
+  Pick<RaceTableSceneProps, "players" | "finishLine" | "focus" | "activePlayerId"> &
+  { overview: boolean; locked: boolean; reducedMotion: boolean }) {
   const { camera, size } = useThree();
   const target = useRef(new Vector3());
-  const desired = useMemo(() => new Vector3(), []);
+  const nextTarget = useRef(new Vector3());
+  const nextPosition = useRef(new Vector3());
   const initialized = useRef(false);
-  const placements = assignRacerPlacements(players.flatMap((player, playerIndex) =>
-    player.activeRacers.map((racer) => ({ ...racer, athleteId: racer.id, playerIndex }))), finishLine);
-  const subject = placements.find((racer) => racer.athleteId === focus?.athleteId &&
-    (!focus.playerId || players[racer.playerIndex].id === focus.playerId))
-    ?? placements.find((racer) => players[racer.playerIndex].id === activePlayerId && !racer.finished && !racer.eliminated)
-    ?? placements.find((racer) => !racer.finished && !racer.eliminated);
+  const focused = focus ? players
+    .filter(player => !focus.playerId || player.id === focus.playerId)
+    .flatMap(player => player.activeRacers)
+    .find(racer => racer.id === focus.athleteId) : undefined;
+  const active = players.find(player => player.id === activePlayerId);
+  const racer = focused ?? active?.activeRacers.find(item => !item.finished && !item.eliminated);
+  const wide = overview || !racer;
+  const point = racer ? trackPose(racer.position, finishLine).position : { x: 0, z: 0 };
+  const aspect = Math.max(0.35, size.width / Math.max(1, size.height));
+  const halfFov = Math.tan(19 * Math.PI / 180);
+  // Fit the entire board for overview; follow keeps both lanes in view.
+  const distance = wide
+    ? Math.max(21, 14 / (halfFov * aspect) + 4.2, 5.7 / halfFov + 4.2)
+    : Math.max(12.5, 4.8 / (halfFov * aspect), 4.2 / halfFov);
+
   useFrame((_, delta) => {
-    const aspect = size.width / Math.max(size.height, 1);
-    const portrait = aspect < 1;
-    const close = !!focus?.close;
-    const distance = overview ? Math.max(21, 14 / (Math.tan(Math.PI / 12) * aspect))
-      : close ? (portrait ? 19 : 16) : portrait ? 23 : 30;
-    const x = overview ? 0 : subject?.world.x ?? 0;
-    const z = overview ? 0 : subject?.world.z ?? 0;
-    const blend = reducedMotion || !initialized.current ? 1 : 1 - Math.exp(-delta * 3.2);
-    target.current.lerp(desired.set(x, .25, z), blend);
-    const elevation = Math.PI * (overview ? 72 : 57) / 180;
-    desired.set(target.current.x, Math.sin(elevation) * distance, target.current.z + Math.cos(elevation) * distance);
-    camera.position.lerp(desired, blend);
+    if (locked && initialized.current) return;
+    nextTarget.current.set(wide ? 0 : Math.max(-9, Math.min(9, point.x)), 0.25,
+      wide ? 0 : Math.max(-0.9, Math.min(0.9, point.z * 0.35)));
+    // Elevation ~58°, modest yaw keeps the printed spaces readable.
+    nextPosition.current.set(0.065, 0.85, 0.52).normalize().multiplyScalar(distance).add(nextTarget.current);
+    const blend = !initialized.current || reducedMotion ? 1 : 1 - Math.exp(-delta * 9);
+    target.current.lerp(nextTarget.current, blend);
+    camera.position.lerp(nextPosition.current, blend);
+    if (camera.position.distanceToSquared(nextPosition.current) < 0.000025) camera.position.copy(nextPosition.current);
+    if (target.current.distanceToSquared(nextTarget.current) < 0.000025) target.current.copy(nextTarget.current);
     camera.lookAt(target.current);
     camera.updateMatrixWorld();
     initialized.current = true;
@@ -116,36 +184,15 @@ function BoardArtwork({ trackName }: Pick<RaceTableSceneProps, "trackName">) {
 
 function BoardBase() {
   const { gl } = useThree();
-  const edgeTexture = useMemo(() => {
-    if (!festivalArtEnabled) return null;
-    const canvas = document.createElement("canvas");
-    canvas.width = 128; canvas.height = 64;
-    const context = canvas.getContext("2d");
-    if (context) {
-      context.fillStyle = "#b7a487"; context.fillRect(0, 0, 128, 64);
-      // Subtle, deterministic paper fibres along the cut edge of the board.
-      for (let i = 0; i < 170; i += 1) {
-        const x = (i * 37) % 128; const y = (i * 19) % 64;
-        context.strokeStyle = i % 2 ? "#efdfc33a" : "#63534124";
-        context.lineWidth = i % 3 ? .5 : 1;
-        context.beginPath(); context.moveTo(x, y); context.lineTo(x + 4 + i % 13, y + .3); context.stroke();
-      }
-      for (let y = 7; y < 64; y += 13) {
-        context.fillStyle = "#66584428"; context.fillRect(0, y, 128, .7);
-      }
-    }
-    const texture = new CanvasTexture(canvas);
-    texture.colorSpace = SRGBColorSpace;
-    texture.wrapS = RepeatWrapping; texture.wrapT = RepeatWrapping;
-    texture.repeat.set(.5, 2);
-    texture.anisotropy = Math.min(16, gl.capabilities.getMaxAnisotropy());
-    return texture;
-  }, [gl]);
-  useEffect(() => () => edgeTexture?.dispose(), [edgeTexture]);
+  const edgeTexture = useMemo(
+    () => createWoodTexture(gl.capabilities.getMaxAnisotropy(), 0.85, 0.8),
+    [gl],
+  );
+  useEffect(() => () => edgeTexture.dispose(), [edgeTexture]);
   const geometry = useMemo(() => {
     const x = BOARD_SIZE.width / 2;
     const z = BOARD_SIZE.depth / 2;
-    const radius = .94;
+    const radius = 0.94;
     const shape = new Shape();
     shape.moveTo(-x + radius, -z);
     shape.lineTo(x - radius, -z);
@@ -156,16 +203,20 @@ function BoardBase() {
     shape.quadraticCurveTo(-x, z, -x, z - radius);
     shape.lineTo(-x, -z + radius);
     shape.quadraticCurveTo(-x, -z, -x + radius, -z);
-    return new ExtrudeGeometry(shape, { depth: .3, bevelEnabled: true,
-      bevelSize: festivalArtEnabled ? .07 : .015, bevelThickness: festivalArtEnabled ? .035 : .015,
-      bevelSegments: festivalArtEnabled ? 8 : 2, steps: 1, curveSegments: festivalArtEnabled ? 40 : 16 });
+    return new ExtrudeGeometry(shape, {
+      depth: 0.3,
+      bevelEnabled: true,
+      bevelSize: 0.055,
+      bevelThickness: 0.035,
+      bevelSegments: 5,
+      steps: 1,
+      curveSegments: 32,
+    });
   }, []);
   useEffect(() => () => geometry.dispose(), [geometry]);
-  return <mesh geometry={geometry} castShadow receiveShadow position={[0, festivalArtEnabled ? -.085 : -.065, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-    {festivalArtEnabled ? <>
-      <meshPhysicalMaterial attach="material-0" color="#292a2e" roughness={.68} clearcoat={.15} clearcoatRoughness={.8} />
-      <meshStandardMaterial attach="material-1" map={edgeTexture} color="#d5c4a7" roughness={.92} />
-    </> : <meshStandardMaterial color={INK} roughness={0.9} />}
+  return <mesh geometry={geometry} castShadow receiveShadow position={[0, -0.085, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+    <meshStandardMaterial attach="material-0" color="#30251d" roughness={0.88} />
+    <meshStandardMaterial attach="material-1" map={edgeTexture} color="#c49a70" roughness={0.74} metalness={0.025} />
   </mesh>;
 }
 
@@ -184,47 +235,78 @@ function RacerPiece({ athleteId, name, color, world, slotCount, tripped, finishe
 }) {
   const { gl } = useThree();
   const texture = useMemo(() => {
-    const next = new TextureLoader().load(assetUrl(`assets/racer-tokens/${athleteId}.webp`));
+    const next = new TextureLoader().load(assetUrl("assets/racer-tokens/" + athleteId + ".webp"));
     next.colorSpace = SRGBColorSpace;
-    if (festivalArtEnabled) next.anisotropy = Math.min(16, gl.capabilities.getMaxAnisotropy());
+    next.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
     return next;
   }, [athleteId, gl]);
   useEffect(() => () => texture.dispose(), [texture]);
   const body = useRef<RapierRigidBody>(null);
-  const initialPosition = useRef<[number, number, number]>([world.x, .285, world.z]);
-  useFrame((_, delta) => {
-    if (!body.current) return;
-    const current = body.current.translation();
-    const blend = reducedMotion ? 1 : 1 - Math.exp(-delta * 14);
-    body.current.setNextKinematicTranslation({ x: current.x + (world.x - current.x) * blend,
-      y: .285, z: current.z + (world.z - current.z) * blend });
+  const poseGroup = useRef<Group>(null);
+  const initialPosition = useRef<[number, number, number]>([world.x, 0.285, world.z]);
+  useFrame((state, delta) => {
+    if (body.current) {
+      const current = body.current.translation();
+      const blend = reducedMotion ? 1 : 1 - Math.exp(-delta * 14);
+      body.current.setNextKinematicTranslation({
+        x: current.x + (world.x - current.x) * blend,
+        y: 0.285,
+        z: current.z + (world.z - current.z) * blend,
+      });
+    }
+
+    // Trip and recovery are animated from the authoritative snapshot state.
+    // The rigid body stays stable while the visual standee eases down/up.
+    if (poseGroup.current) {
+      const blend = reducedMotion ? 1 : 1 - Math.exp(-delta * 9);
+      const targetLean = tripped ? -Math.PI / 2 : 0;
+      poseGroup.current.rotation.x += (targetLean - poseGroup.current.rotation.x) * blend;
+      const idle = tripped ? 0 : Math.sin(state.clock.elapsedTime * 2.2 + athleteId.length) * 0.009;
+      const sway = tripped ? 0 : Math.sin(state.clock.elapsedTime * 1.7 + athleteId.length) * 0.014;
+      poseGroup.current.position.y += (idle - poseGroup.current.position.y) * blend;
+      poseGroup.current.rotation.z += (sway - poseGroup.current.rotation.z) * blend;
+    }
   });
   const scale = racerPieceScale(slotCount);
   const baseHeight = 0.18 * scale;
   const baseRadius = RACER_PIECE_DIMENSIONS.baseRadius * scale;
   const portraitWidth = RACER_PIECE_DIMENSIONS.portraitWidth * scale;
   const portraitHeight = RACER_PIECE_DIMENSIONS.portraitHeight * scale;
-  const lean = tripped ? -Math.PI / 2 : 0;
+  const portraitCenter = baseHeight + portraitHeight / 2 - 0.035 * scale;
   return <RigidBody type="kinematicPosition" ref={body} colliders={false} position={initialPosition.current}>
-    <CuboidCollider args={[portraitWidth / 2, (baseHeight + portraitHeight) / 2, 0.06 * scale]}
+    <CuboidCollider args={[portraitWidth / 2, (baseHeight + portraitHeight) / 2, 0.075 * scale]}
       position={[0, (baseHeight + portraitHeight) / 2, 0]} friction={0.7} restitution={0.45} />
-    {highlight && <mesh position={[0, .025, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+    {highlight && <mesh position={[0, 0.025, 0]} rotation={[-Math.PI / 2, 0, 0]}>
       <ringGeometry args={[baseRadius * 1.2, baseRadius * 1.6, 48]} />
       <meshBasicMaterial color={highlight} side={DoubleSide} depthTest={false} />
     </mesh>}
-    <group rotation={[lean, 0, 0]} position={[0, tripped ? baseHeight / 2 : 0, 0]}>
-      <mesh castShadow receiveShadow position={[0, baseHeight / 2, 0]}>
-        <cylinderGeometry args={[baseRadius * 0.88, baseRadius, baseHeight, 24]} />
-        <meshStandardMaterial color={eliminated ? "#777777" : color} roughness={0.62} />
+    <mesh castShadow receiveShadow position={[0, baseHeight / 2, 0]}>
+      <cylinderGeometry args={[baseRadius * 0.9, baseRadius, baseHeight, 32]} />
+      <meshStandardMaterial color={eliminated ? "#777777" : color} roughness={0.58} metalness={0.06} />
+    </mesh>
+    <mesh position={[0, baseHeight * 0.87, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <torusGeometry args={[baseRadius * 0.76, 0.009 * scale, 8, 32]} />
+      <meshStandardMaterial color="#d2a65d" metalness={0.72} roughness={0.34} />
+    </mesh>
+    {/* Pivot at the top of the base: the wooden foot stays planted when tripped. */}
+    <group ref={poseGroup} position={[0, baseHeight, 0]}>
+      {/* A dark hardwood core gives the printed character a real standee edge. */}
+      <mesh castShadow receiveShadow position={[0, portraitHeight / 2 - 0.035 * scale, 0]}>
+        <boxGeometry args={[portraitWidth, portraitHeight, 0.07 * scale]} />
+        <meshStandardMaterial color="#3c281b" roughness={0.78} />
       </mesh>
-      <mesh castShadow position={[0, baseHeight + portraitHeight / 2 - 0.035 * scale, 0]}>
+      <mesh castShadow position={[0, portraitHeight / 2 - 0.035 * scale, 0.036 * scale]}>
         <planeGeometry args={[portraitWidth, portraitHeight]} />
-        <meshStandardMaterial map={texture} transparent alphaTest={0.08} side={DoubleSide} roughness={0.7} opacity={eliminated ? 0.55 : 1} />
+        <meshStandardMaterial map={texture} transparent alphaTest={0.08} roughness={0.72} opacity={eliminated ? 0.55 : 1} />
       </mesh>
-      {finished && <mesh position={[0, baseHeight + 0.01, baseRadius * 1.1]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[baseRadius * 0.52, baseRadius * 0.72, 24]} /><meshBasicMaterial color="#efbd25" />
-      </mesh>}
+      <mesh castShadow position={[0, portraitHeight / 2 - 0.035 * scale, -0.036 * scale]} rotation={[0, Math.PI, 0]}>
+        <planeGeometry args={[portraitWidth, portraitHeight]} />
+        <meshStandardMaterial map={texture} transparent alphaTest={0.08} roughness={0.72} opacity={eliminated ? 0.55 : 1} />
+      </mesh>
     </group>
+    {finished && <mesh position={[0, baseHeight + 0.01, baseRadius * 1.1]} rotation={[-Math.PI / 2, 0, 0]}>
+      <ringGeometry args={[baseRadius * 0.52, baseRadius * 0.72, 24]} /><meshBasicMaterial color="#efbd25" />
+    </mesh>}
     {finished && (finishPosition === 1 || finishPosition === 2) && <FinishFireworks place={finishPosition} reducedMotion={reducedMotion} />}
     <mesh visible={false} name={name} />
   </RigidBody>;
@@ -256,40 +338,40 @@ function RacerFleet({ players, finishLine, reducedMotion, moment, focus }: Pick<
 function TableAndBounds() {
   const { gl } = useThree();
   const texture = useMemo(() => {
-    if (!festivalArtEnabled) return undefined;
-    const next = new TextureLoader().load(assetUrl("assets/art-pack/festival-background.webp"));
-    next.colorSpace = SRGBColorSpace;
-    next.anisotropy = Math.min(16, gl.capabilities.getMaxAnisotropy());
-    return next;
+    if (festivalArtEnabled) {
+      const next = new TextureLoader().load(assetUrl("assets/art-pack/festival-background.webp"));
+      next.colorSpace = SRGBColorSpace;
+      next.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
+      return next;
+    }
+    return createWoodTexture(gl.capabilities.getMaxAnisotropy(), 1.6, 1);
   }, [gl]);
-  useEffect(() => () => texture?.dispose(), [texture]);
+  useEffect(() => () => texture.dispose(), [texture]);
   return <RigidBody type="fixed" colliders={false}>
     <mesh receiveShadow position={[0, -0.12, 0]}>
-      <boxGeometry args={[25.2, 0.2, 8.1]} />
-      <meshStandardMaterial map={texture} color={festivalArtEnabled ? "#f1ead7" : "#b5ac99"} roughness={1} />
+      <boxGeometry args={[27, 0.2, 10]} />
+      <meshStandardMaterial map={texture} color={festivalArtEnabled ? "#f1ead7" : "#ffffff"} roughness={festivalArtEnabled ? 1 : 0.76} metalness={festivalArtEnabled ? 0 : 0.025} />
     </mesh>
-    <CuboidCollider args={[12.6, 0.1, 4.05]} position={[0, -0.12, 0]} />
-    <CuboidCollider args={[12.6, 0.8, 0.1]} position={[0, 0.4, -4.05]} />
-    <CuboidCollider args={[12.6, 0.8, 0.1]} position={[0, 0.4, 4.05]} />
-    <CuboidCollider args={[0.1, 0.8, 4.05]} position={[-12.6, 0.4, 0]} />
-    <CuboidCollider args={[0.1, 0.8, 4.05]} position={[12.6, 0.4, 0]} />
+    <CuboidCollider args={[13.5, 0.1, 5]} position={[0, -0.12, 0]} />
+    <CuboidCollider args={[13.5, 0.8, 0.1]} position={[0, 0.4, -5]} />
+    <CuboidCollider args={[13.5, 0.8, 0.1]} position={[0, 0.4, 5]} />
+    <CuboidCollider args={[0.1, 0.8, 5]} position={[-13.5, 0.4, 0]} />
+    <CuboidCollider args={[0.1, 0.8, 5]} position={[13.5, 0.4, 0]} />
   </RigidBody>;
 }
 
-function Scene({ turnKey, moment, taunts = [], onPropImpact, players, finishLine, trackName, dice, focus, activePlayerId, overview, reducedMotion, onDiceStateChange, registerDiceLauncher }: RaceTableSceneProps & {
-  overview: boolean; reducedMotion: boolean;
+function Scene({ turnKey, moment, taunts = [], onPropImpact, players, finishLine, trackName, dice, focus, reducedMotion, onDiceStateChange, registerDiceLauncher }: RaceTableSceneProps & {
+  reducedMotion: boolean;
   onDiceStateChange: (state: DiceThrowState) => void;
   registerDiceLauncher: (launcher: DiceLauncher | null) => void;
 }) {
   return <>
-    <FollowCameraRig players={players} finishLine={finishLine} focus={focus} activePlayerId={activePlayerId} overview={overview} reducedMotion={reducedMotion} />
-    {!festivalArtEnabled && <color attach="background" args={["#b5ac99"]} />}
-    <hemisphereLight intensity={1.25} color="#fff9e9" groundColor="#4b4945" />
-    <directionalLight castShadow position={[-7, 14, 8]} intensity={1.75} shadow-mapSize={[2048, 2048]}
-      shadow-bias={-0.00015} shadow-normalBias={0.025} shadow-radius={4}
-      shadow-camera-near={4} shadow-camera-far={32}
-      shadow-camera-left={-13} shadow-camera-right={13} shadow-camera-top={6} shadow-camera-bottom={-6} />
-    <directionalLight position={[9, 7, -7]} intensity={0.38} color="#dce8ff" />
+    {!festivalArtEnabled && <color attach="background" args={["#2b2118"]} />}
+    <hemisphereLight intensity={0.82} color="#fff1dc" groundColor="#38281d" />
+    <directionalLight castShadow position={[-8, 16, 11]} intensity={2.05} color="#fff0d7"
+      shadow-mapSize={[2048, 2048]} shadow-bias={-0.00015} shadow-normalBias={0.025} shadow-radius={4}
+      shadow-camera-near={4} shadow-camera-far={34}
+      shadow-camera-left={-14} shadow-camera-right={14} shadow-camera-top={7} shadow-camera-bottom={-7} />
     <TauntEffects events={taunts} players={players} finishLine={finishLine} reducedMotion={reducedMotion} onImpact={onPropImpact} />
     <Physics gravity={[0, -12, 0]}>
       <TableAndBounds />
@@ -318,11 +400,9 @@ function HtmlFallback({ players, finishLine, dice, moment, decision }: RaceTable
 
 export function RaceTableScene(props: RaceTableSceneProps) {
   const { t } = useTranslation();
-  const [overview, setOverview] = useState(false);
-  useEffect(() => {
-    if (props.turnKey) setOverview(false);
-  }, [props.turnKey]);
   const [diceState, setDiceState] = useState<DiceThrowState>("ready");
+  const [overview, setOverview] = useState(false);
+  const cameraLocked = diceState === "dragging" || diceState === "rolling" || diceState === "settling";
   const diceLauncher = useRef<DiceLauncher | null>(null);
   const registerDiceLauncher = useCallback((launcher: DiceLauncher | null) => { diceLauncher.current = launcher; }, []);
   const [webglAvailable] = useState(() => {
@@ -338,17 +418,20 @@ export function RaceTableScene(props: RaceTableSceneProps) {
       : diceState === "rolling" || diceState === "settling" ? t("race3d.playerRolling", { name: props.dice.activePlayerName })
         : props.dice.playbackBusy ? t("race3d.playingAction")
           : props.dice.enabled ? t("race3d.dragToThrow") : t("race3d.waitingFor", { name: props.dice.activePlayerName });
-  return <section className={`race-table-3d ${props.dice.enabled ? "dice-enabled" : ""}`} aria-label={t("race3d.table")}>
+  return <section className={"race-table-3d" + (props.dice.enabled ? " dice-enabled" : "")} aria-label={t("race3d.table")}>
     <div className="race-table-viewport">
-    <Canvas shadows dpr={festivalArtEnabled ? racePixelRatio(window.devicePixelRatio || 1) : [1, 1.75]} camera={{ position: [0, 19, 9], fov: 30, near: 0.1, far: 300 }}
-      gl={{ antialias: true, alpha: festivalArtEnabled, powerPreference: "high-performance" }}
-      onCreated={({ gl }) => { gl.shadowMap.type = PCFSoftShadowMap; }}>
-      <Scene {...props} overview={overview} reducedMotion={reducedMotion} onDiceStateChange={setDiceState} registerDiceLauncher={registerDiceLauncher} />
-    </Canvas>
+      <Canvas shadows dpr={festivalArtEnabled ? racePixelRatio(window.devicePixelRatio || 1) : [1, 1.75]}
+        camera={{ position: [0, 24, 15], fov: 38, near: 0.1, far: 300 }}
+        gl={{ antialias: true, alpha: festivalArtEnabled, powerPreference: "high-performance" }}
+        onCreated={({ gl }) => { gl.shadowMap.type = PCFSoftShadowMap; }}>
+        <RaceCamera players={props.players} finishLine={props.finishLine} focus={props.focus} activePlayerId={props.activePlayerId}
+          overview={overview} locked={cameraLocked} reducedMotion={reducedMotion} />
+        <Scene {...props} reducedMotion={reducedMotion} onDiceStateChange={setDiceState} registerDiceLauncher={registerDiceLauncher} />
+      </Canvas>
     </div>
     <div className="camera-controls" role="group" aria-label={t("race3d.camera")}>
-      <button aria-pressed={!overview} onClick={() => setOverview(false)}>{t("race3d.follow")}</button>
-      <button aria-pressed={overview} onClick={() => setOverview(true)}>{t("race3d.overview")}</button>
+      <button type="button" aria-pressed={!overview} disabled={cameraLocked || diceState === "preparing"} onClick={() => setOverview(false)}>{t("race3d.follow")}</button>
+      <button type="button" aria-pressed={overview} disabled={cameraLocked || diceState === "preparing"} onClick={() => setOverview(true)}>{t("race3d.overview")}</button>
     </div>
     <RaceActionIsland decision={props.decision} moment={props.moment} busy={diceState !== "ready" || !!props.dice.playbackBusy} status={status}>
       <button className="dice-throw-button" disabled={!props.dice.enabled || diceState !== "ready"} onClick={() => {
