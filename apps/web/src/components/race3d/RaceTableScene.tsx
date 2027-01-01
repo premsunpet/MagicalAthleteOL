@@ -113,7 +113,6 @@ function FixedIsometricCamera() {
   const { camera } = useThree();
   useEffect(() => {
     camera.lookAt(0, 0, 0);
-    camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
   }, [camera]);
   return null;
@@ -266,7 +265,7 @@ function RacerPiece({ athleteId, name, color, world, slotCount, tripped, finishe
         <planeGeometry args={[portraitWidth, portraitHeight]} />
         <meshStandardMaterial map={texture} transparent alphaTest={0.08} roughness={0.72} opacity={eliminated ? 0.55 : 1} />
       </mesh>
-      <mesh castShadow position={[0, portraitHeight / 2 - 0.035 * scale, -0.036 * scale]} rotation={[0, Math.PI, 0]} scale={[-1, 1, 1]}>
+      <mesh castShadow position={[0, portraitHeight / 2 - 0.035 * scale, -0.036 * scale]} rotation={[0, Math.PI, 0]}>
         <planeGeometry args={[portraitWidth, portraitHeight]} />
         <meshStandardMaterial map={texture} transparent alphaTest={0.08} roughness={0.72} opacity={eliminated ? 0.55 : 1} />
       </mesh>
