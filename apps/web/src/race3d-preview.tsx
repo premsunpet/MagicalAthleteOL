@@ -31,7 +31,7 @@ const players = ids.map((id, index): PlayerState => ({
 function BoardPreview() {
   const { t } = useTranslation();
   const [trackName, setTrackName] = useState<"Standard" | "WildWilds">(
-    new URLSearchParams(window.location.search).get("track") === "mild" ? "Standard" : "WildWilds",
+    new URLSearchParams(window.location.search).get("track") === "wild" ? "WildWilds" : "Standard",
   );
   const [demoPlayers, setDemoPlayers] = useState(players);
   const [focus, setFocus] = useState<{ athleteId: string; close: boolean } | null>(null);
@@ -95,7 +95,25 @@ function BoardPreview() {
       setDemoPlayers((current) => current.map((player, index) => index ? player : { ...player,
         activeRacers: player.activeRacers.map((racer) => ({ ...racer, position: (racer.position + 1) % 30 })) }));
     }}>{t("preview.demoMove")}</button>
-    <button className="command secondary" disabled={demoBusy} onClick={() => setFocus({ athleteId: "banana", close: true })}>{t("preview.abilityCloseUp")}</button>
+    <button className="command secondary" disabled={demoBusy} onClick={() => {
+      setFocus({ athleteId: "banana", close: false });
+      setDemoPlayers((current) => current.map((player, index) => index !== 1 ? player : {
+        ...player,
+        activeRacers: player.activeRacers.map((racer) => ({ ...racer, tripped: !racer.tripped })),
+      }));
+    }}>Trip / Recover</button>
+    <button className="command secondary" disabled={demoBusy} onClick={() => {
+      setDemoPlayers((current) => {
+        const first = current[0]?.activeRacers[0];
+        const third = current[2]?.activeRacers[0];
+        if (!first || !third) return current;
+        return current.map((player, index) => index === 0
+          ? { ...player, activeRacers: player.activeRacers.map((racer) => ({ ...racer, position: third.position })) }
+          : index === 2
+            ? { ...player, activeRacers: player.activeRacers.map((racer) => ({ ...racer, position: first.position })) }
+            : player);
+      });
+    }}>Swap racers</button>
   </div>
   {view === "2d" && moment && <ActionMoment moment={moment} />}
   {view === "2d" ? <div className="track-wrap"><RaceTrack moment={moment} players={visiblePlayers} finishLine={30} trackName={trackName} /></div>
