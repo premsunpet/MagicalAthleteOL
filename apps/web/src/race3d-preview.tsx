@@ -105,11 +105,11 @@ function BoardPreview() {
     <button className="command secondary" disabled={demoBusy} onClick={() => {
       setDemoPlayers((current) => {
         const first = current[0]?.activeRacers[0];
-        const third = current[2]?.activeRacers[0];
-        if (!first || !third) return current;
+        const fourth = current[3]?.activeRacers[0];
+        if (!first || !fourth) return current;
         return current.map((player, index) => index === 0
-          ? { ...player, activeRacers: player.activeRacers.map((racer) => ({ ...racer, position: third.position })) }
-          : index === 2
+          ? { ...player, activeRacers: player.activeRacers.map((racer) => ({ ...racer, position: fourth.position })) }
+          : index === 3
             ? { ...player, activeRacers: player.activeRacers.map((racer) => ({ ...racer, position: first.position })) }
             : player);
       });
