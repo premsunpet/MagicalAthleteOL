@@ -304,15 +304,20 @@ function RacerFleet({ players, finishLine, reducedMotion, moment, focus }: Pick<
 
 function TableAndBounds() {
   const { gl } = useThree();
-  const texture = useMemo(
-    () => createWoodTexture(gl.capabilities.getMaxAnisotropy(), 1.6, 1),
-    [gl],
-  );
+  const texture = useMemo(() => {
+    if (festivalArtEnabled) {
+      const next = new TextureLoader().load(assetUrl("assets/art-pack/festival-background.webp"));
+      next.colorSpace = SRGBColorSpace;
+      next.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
+      return next;
+    }
+    return createWoodTexture(gl.capabilities.getMaxAnisotropy(), 1.6, 1);
+  }, [gl]);
   useEffect(() => () => texture.dispose(), [texture]);
   return <RigidBody type="fixed" colliders={false}>
     <mesh receiveShadow position={[0, -0.12, 0]}>
       <boxGeometry args={[27, 0.2, 10]} />
-      <meshStandardMaterial map={texture} roughness={0.76} metalness={0.025} />
+      <meshStandardMaterial map={texture} color={festivalArtEnabled ? "#f1ead7" : "#ffffff"} roughness={festivalArtEnabled ? 1 : 0.76} metalness={festivalArtEnabled ? 0 : 0.025} />
     </mesh>
     <CuboidCollider args={[13.5, 0.1, 5]} position={[0, -0.12, 0]} />
     <CuboidCollider args={[13.5, 0.8, 0.1]} position={[0, 0.4, -5]} />
@@ -328,7 +333,7 @@ function Scene({ turnKey, moment, taunts = [], onPropImpact, players, finishLine
   registerDiceLauncher: (launcher: DiceLauncher | null) => void;
 }) {
   return <>
-    <color attach="background" args={["#2b2118"]} />
+    {!festivalArtEnabled && <color attach="background" args={["#2b2118"]} />}
     <hemisphereLight intensity={0.82} color="#fff1dc" groundColor="#38281d" />
     <directionalLight castShadow position={[-8, 16, 11]} intensity={2.05} color="#fff0d7"
       shadow-mapSize={[2048, 2048]} shadow-bias={-0.00015} shadow-normalBias={0.025} shadow-radius={4}
