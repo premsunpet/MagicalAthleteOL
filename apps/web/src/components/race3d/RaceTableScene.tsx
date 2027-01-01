@@ -1,7 +1,7 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { CuboidCollider, Physics, RigidBody, type RapierRigidBody } from "@react-three/rapier";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CanvasTexture, DoubleSide, ExtrudeGeometry, Group, PCFSoftShadowMap, RepeatWrapping, Shape, SRGBColorSpace, TextureLoader } from "three";
+import { CanvasTexture, DoubleSide, ExtrudeGeometry, Group, PCFSoftShadowMap, RepeatWrapping, Shape, SRGBColorSpace, TextureLoader, Vector3 } from "three";
 import { RaceActionIsland } from "../RaceActionIsland";
 import { FinishFireworks } from "./FinishFireworks";
 import type { ActionMoment } from "../../eventPresentation";
@@ -17,6 +17,7 @@ import {
   BOARD_SIZE,
   RACER_PIECE_DIMENSIONS,
   racerPieceScale,
+  trackPose,
 } from "./trackLayout";
 import { createBoardCanvas, drawBoardArtwork, loadBoardAtlas } from "./boardArtwork";
 import { TableDice, type DiceLauncher, type DiceThrowState } from "./TableDice";
@@ -109,12 +110,45 @@ function createWoodTexture(maxAnisotropy: number, repeatX = 1, repeatY = 1): Can
   return texture;
 }
 
-function FixedIsometricCamera() {
-  const { camera } = useThree();
-  useEffect(() => {
-    camera.lookAt(0, 0, 0);
+/** Fixed heading, elevated tabletop perspective; only framing moves. */
+function RaceCamera({ players, finishLine, focus, activePlayerId, overview, locked, reducedMotion }:
+  Pick<RaceTableSceneProps, "players" | "finishLine" | "focus" | "activePlayerId"> &
+  { overview: boolean; locked: boolean; reducedMotion: boolean }) {
+  const { camera, size } = useThree();
+  const target = useRef(new Vector3());
+  const nextTarget = useRef(new Vector3());
+  const nextPosition = useRef(new Vector3());
+  const initialized = useRef(false);
+  const focused = focus ? players
+    .filter(player => !focus.playerId || player.id === focus.playerId)
+    .flatMap(player => player.activeRacers)
+    .find(racer => racer.id === focus.athleteId) : undefined;
+  const active = players.find(player => player.id === activePlayerId);
+  const racer = focused ?? active?.activeRacers.find(item => !item.finished && !item.eliminated);
+  const wide = overview || !racer;
+  const point = racer ? trackPose(racer.position, finishLine).position : { x: 0, z: 0 };
+  const aspect = Math.max(0.35, size.width / Math.max(1, size.height));
+  const halfFov = Math.tan(19 * Math.PI / 180);
+  // Fit the entire board for overview; follow keeps both lanes in view.
+  const distance = wide
+    ? Math.max(21, 14 / (halfFov * aspect) + 4.2, 5.7 / halfFov + 4.2)
+    : Math.max(12.5, 4.8 / (halfFov * aspect), 4.2 / halfFov);
+
+  useFrame((_, delta) => {
+    if (locked && initialized.current) return;
+    nextTarget.current.set(wide ? 0 : Math.max(-9, Math.min(9, point.x)), 0.25,
+      wide ? 0 : Math.max(-0.9, Math.min(0.9, point.z * 0.35)));
+    // Elevation ~58°, modest yaw keeps the printed spaces readable.
+    nextPosition.current.set(0.065, 0.85, 0.52).normalize().multiplyScalar(distance).add(nextTarget.current);
+    const blend = !initialized.current || reducedMotion ? 1 : 1 - Math.exp(-delta * 9);
+    target.current.lerp(nextTarget.current, blend);
+    camera.position.lerp(nextPosition.current, blend);
+    if (camera.position.distanceToSquared(nextPosition.current) < 0.000025) camera.position.copy(nextPosition.current);
+    if (target.current.distanceToSquared(nextTarget.current) < 0.000025) target.current.copy(nextTarget.current);
+    camera.lookAt(target.current);
     camera.updateMatrixWorld();
-  }, [camera]);
+    initialized.current = true;
+  }, -2);
   return null;
 }
 
@@ -367,6 +401,8 @@ function HtmlFallback({ players, finishLine, dice, moment, decision }: RaceTable
 export function RaceTableScene(props: RaceTableSceneProps) {
   const { t } = useTranslation();
   const [diceState, setDiceState] = useState<DiceThrowState>("ready");
+  const [overview, setOverview] = useState(false);
+  const cameraLocked = diceState === "dragging" || diceState === "rolling" || diceState === "settling";
   const diceLauncher = useRef<DiceLauncher | null>(null);
   const registerDiceLauncher = useCallback((launcher: DiceLauncher | null) => { diceLauncher.current = launcher; }, []);
   const [webglAvailable] = useState(() => {
@@ -385,12 +421,17 @@ export function RaceTableScene(props: RaceTableSceneProps) {
   return <section className={"race-table-3d" + (props.dice.enabled ? " dice-enabled" : "")} aria-label={t("race3d.table")}>
     <div className="race-table-viewport">
       <Canvas shadows dpr={festivalArtEnabled ? racePixelRatio(window.devicePixelRatio || 1) : [1, 1.75]}
-        camera={{ position: [0, 18, 25], fov: 38, near: 0.1, far: 300 }}
+        camera={{ position: [0, 24, 15], fov: 38, near: 0.1, far: 300 }}
         gl={{ antialias: true, alpha: festivalArtEnabled, powerPreference: "high-performance" }}
         onCreated={({ gl }) => { gl.shadowMap.type = PCFSoftShadowMap; }}>
-        <FixedIsometricCamera />
+        <RaceCamera players={props.players} finishLine={props.finishLine} focus={props.focus} activePlayerId={props.activePlayerId}
+          overview={overview} locked={cameraLocked} reducedMotion={reducedMotion} />
         <Scene {...props} reducedMotion={reducedMotion} onDiceStateChange={setDiceState} registerDiceLauncher={registerDiceLauncher} />
       </Canvas>
+    </div>
+    <div className="camera-controls" role="group" aria-label={t("race3d.camera")}>
+      <button type="button" aria-pressed={!overview} disabled={cameraLocked || diceState === "preparing"} onClick={() => setOverview(false)}>{t("race3d.follow")}</button>
+      <button type="button" aria-pressed={overview} disabled={cameraLocked || diceState === "preparing"} onClick={() => setOverview(true)}>{t("race3d.overview")}</button>
     </div>
     <RaceActionIsland decision={props.decision} moment={props.moment} busy={diceState !== "ready" || !!props.dice.playbackBusy} status={status}>
       <button className="dice-throw-button" disabled={!props.dice.enabled || diceState !== "ready"} onClick={() => {
