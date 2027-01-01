@@ -49,8 +49,6 @@ export interface RaceTableSceneProps {
 }
 
 const PLAYER_COLORS = ["#e8422e", "#4386c6", "#efbd25", "#43a45c", "#d45f9d", "#855ab0"];
-const INK = "#1d1e21";
-
 function createWoodTexture(maxAnisotropy: number, repeatX = 1, repeatY = 1): CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 1024;
