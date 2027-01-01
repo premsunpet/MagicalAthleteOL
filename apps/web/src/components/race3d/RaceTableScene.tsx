@@ -237,33 +237,33 @@ function RacerPiece({ athleteId, name, color, world, slotCount, tripped, finishe
       <ringGeometry args={[baseRadius * 1.2, baseRadius * 1.6, 48]} />
       <meshBasicMaterial color={highlight} side={DoubleSide} depthTest={false} />
     </mesh>}
-    <group ref={poseGroup}>
-      <mesh castShadow receiveShadow position={[0, baseHeight / 2, 0]}>
-        <cylinderGeometry args={[baseRadius * 0.9, baseRadius, baseHeight, 32]} />
-        <meshStandardMaterial color={eliminated ? "#777777" : color} roughness={0.58} metalness={0.06} />
-      </mesh>
-      <mesh position={[0, baseHeight * 0.87, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[baseRadius * 0.76, 0.009 * scale, 8, 32]} />
-        <meshStandardMaterial color="#d2a65d" metalness={0.72} roughness={0.34} />
-      </mesh>
-
+    <mesh castShadow receiveShadow position={[0, baseHeight / 2, 0]}>
+      <cylinderGeometry args={[baseRadius * 0.9, baseRadius, baseHeight, 32]} />
+      <meshStandardMaterial color={eliminated ? "#777777" : color} roughness={0.58} metalness={0.06} />
+    </mesh>
+    <mesh position={[0, baseHeight * 0.87, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <torusGeometry args={[baseRadius * 0.76, 0.009 * scale, 8, 32]} />
+      <meshStandardMaterial color="#d2a65d" metalness={0.72} roughness={0.34} />
+    </mesh>
+    {/* Pivot at the top of the base: the wooden foot stays planted when tripped. */}
+    <group ref={poseGroup} position={[0, baseHeight, 0]}>
       {/* A dark hardwood core gives the printed character a real standee edge. */}
-      <mesh castShadow receiveShadow position={[0, portraitCenter, 0]}>
+      <mesh castShadow receiveShadow position={[0, portraitHeight / 2 - 0.035 * scale, 0]}>
         <boxGeometry args={[portraitWidth, portraitHeight, 0.07 * scale]} />
         <meshStandardMaterial color="#3c281b" roughness={0.78} />
       </mesh>
-      <mesh castShadow position={[0, portraitCenter, 0.036 * scale]}>
+      <mesh castShadow position={[0, portraitHeight / 2 - 0.035 * scale, 0.036 * scale]}>
         <planeGeometry args={[portraitWidth, portraitHeight]} />
         <meshStandardMaterial map={texture} transparent alphaTest={0.08} roughness={0.72} opacity={eliminated ? 0.55 : 1} />
       </mesh>
-      <mesh castShadow position={[0, portraitCenter, -0.036 * scale]} rotation={[0, Math.PI, 0]}>
+      <mesh castShadow position={[0, portraitHeight / 2 - 0.035 * scale, -0.036 * scale]} rotation={[0, Math.PI, 0]}>
         <planeGeometry args={[portraitWidth, portraitHeight]} />
         <meshStandardMaterial map={texture} transparent alphaTest={0.08} roughness={0.72} opacity={eliminated ? 0.55 : 1} />
       </mesh>
-      {finished && <mesh position={[0, baseHeight + 0.01, baseRadius * 1.1]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[baseRadius * 0.52, baseRadius * 0.72, 24]} /><meshBasicMaterial color="#efbd25" />
-      </mesh>}
     </group>
+    {finished && <mesh position={[0, baseHeight + 0.01, baseRadius * 1.1]} rotation={[-Math.PI / 2, 0, 0]}>
+      <ringGeometry args={[baseRadius * 0.52, baseRadius * 0.72, 24]} /><meshBasicMaterial color="#efbd25" />
+    </mesh>}
     {finished && (finishPosition === 1 || finishPosition === 2) && <FinishFireworks place={finishPosition} reducedMotion={reducedMotion} />}
     <mesh visible={false} name={name} />
   </RigidBody>;
