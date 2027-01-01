@@ -109,6 +109,16 @@ function createWoodTexture(maxAnisotropy: number, repeatX = 1, repeatY = 1): Can
   return texture;
 }
 
+function FixedIsometricCamera() {
+  const { camera } = useThree();
+  useEffect(() => {
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+  }, [camera]);
+  return null;
+}
+
 function BoardArtwork({ trackName }: Pick<RaceTableSceneProps, "trackName">) {
   const { gl } = useThree();
   const texture = useMemo(() => {
@@ -256,7 +266,7 @@ function RacerPiece({ athleteId, name, color, world, slotCount, tripped, finishe
         <planeGeometry args={[portraitWidth, portraitHeight]} />
         <meshStandardMaterial map={texture} transparent alphaTest={0.08} roughness={0.72} opacity={eliminated ? 0.55 : 1} />
       </mesh>
-      <mesh castShadow position={[0, portraitHeight / 2 - 0.035 * scale, -0.036 * scale]} rotation={[0, Math.PI, 0]}>
+      <mesh castShadow position={[0, portraitHeight / 2 - 0.035 * scale, -0.036 * scale]} rotation={[0, Math.PI, 0]} scale={[-1, 1, 1]}>
         <planeGeometry args={[portraitWidth, portraitHeight]} />
         <meshStandardMaterial map={texture} transparent alphaTest={0.08} roughness={0.72} opacity={eliminated ? 0.55 : 1} />
       </mesh>
@@ -371,9 +381,10 @@ export function RaceTableScene(props: RaceTableSceneProps) {
   return <section className={"race-table-3d" + (props.dice.enabled ? " dice-enabled" : "")} aria-label={t("race3d.table")}>
     <div className="race-table-viewport">
       <Canvas shadows dpr={festivalArtEnabled ? racePixelRatio(window.devicePixelRatio || 1) : [1, 1.75]}
-        camera={{ position: [0, 17, 17], fov: 38, near: 0.1, far: 300 }}
+        camera={{ position: [0, 18, 25], fov: 38, near: 0.1, far: 300 }}
         gl={{ antialias: true, alpha: festivalArtEnabled, powerPreference: "high-performance" }}
         onCreated={({ gl }) => { gl.shadowMap.type = PCFSoftShadowMap; }}>
+        <FixedIsometricCamera />
         <Scene {...props} reducedMotion={reducedMotion} onDiceStateChange={setDiceState} registerDiceLauncher={registerDiceLauncher} />
       </Canvas>
     </div>
